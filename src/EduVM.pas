@@ -1,7 +1,8 @@
 program EduVM;
 {$H+}
 {$I-}
-uses StackAndQueue;
+
+uses StackAndQueue, SysUtils;
 
 const
     MemorySize = 65535; 
@@ -38,9 +39,7 @@ type
         hadOperand: Boolean;
     end;
     EduVmCommandsArr = array [1..commandsCount] of EduVmCommand;
-    TMemory = array [0..MemorySize] of LongWord;
 
-    BinaryFile = file of Byte;
 
 const
     VM_COMMANDS_MANUAL: EduVmCommandsArr = (
@@ -76,8 +75,7 @@ begin
 end;
 
 procedure ParseCommandAndOperand(var line, command, operand: string; 
-                                CurrLineNum: integer
-                                ); 
+                                CurrLineNum: integer); 
 var
     c: char;
     token: string;
@@ -91,39 +89,29 @@ begin
     for currPos := 1 to Length(line) do
     begin
         c := line[currPos];
-        if IsCharLatin(c) or IsCharDigit(c) then 
-            token := token + c
+        if IsCharLatin(c) or IsCharDigit(c) then token := token + c
         else if (Ord(c) = TabCharCode) or (Ord(c) = SpaceCharCode) then
         begin
             if token = '' then continue;
             tokensCount := tokensCount + 1;
-            if tokensCount > tokensCountInCommand then
-            begin
+            if tokensCount > tokensCountInCommand then begin
                 writeln(TooMuchOperandsErr, ' in line ', CurrLineNum);
                 halt(1)
-            end else if tokensCount = 1 then 
-                command := token
-            else 
-                operand := token;
+            end else if tokensCount = 1 then command := token
+            else operand := token;
             token := '';
-        end else
-        begin
+        end else begin
             writeln(UnexpectedSymb, ' "', c, '" in line ', CurrLineNum);
             halt(1)
         end
     end;
-
-    if token <> '' then
-    begin
+    if token <> '' then begin
         tokensCount := tokensCount + 1;
-        if tokensCount > tokensCountInCommand then
-        begin
+        if tokensCount > tokensCountInCommand then  begin
             writeln(TooMuchOperandsErr, command,' in line ', CurrLineNum);
             halt(1)
-        end else if tokensCount = 1 then
-            command := token
-        else
-            operand := token
+        end else if tokensCount = 1 then command := token
+        else operand := token
     end
 end;
 
@@ -184,7 +172,8 @@ begin
         VMInstruction.operand := operandNum;
         VMInstruction.size := manual.size;
         PushInsQueueElem(queue, VMInstruction)
-    end
+    end;
+    Close(f)
 end;
 
 procedure CheckStdinParams();
@@ -213,7 +202,7 @@ begin
     end;
 end;
 
-procedure AssignIOFiles(var AsmFile: Textfile; var OutputFile: BinaryFile);
+procedure AssignIOFiles(var AsmFile: Textfile; var OutputFile: file);
 begin
     assign(AsmFile, ParamStr(1));
     reset(AsmFile);
@@ -223,7 +212,7 @@ begin
         halt(1)
     end;
     assign(OutputFile, ParamStr(2));
-    rewrite(OutputFile);
+    rewrite(OutputFile, 1);
     if IOResult <> 0 then
     begin
         writeln(OpenFileErrorMsg + ' "' + ParamStr(2) + '"');
@@ -231,25 +220,85 @@ begin
     end;
 end;
 
-{Only for first step}
-procedure PrintInsideStructureOfCode(var queue: TInstructionsQueue);
+function ConvertAsmToMachine(command: TAbstractMachineComm): LongWord;
 var
-    command: TAbstractMachineComm;
-    tmp: TQueueElemPtr;
+    hexMachineCode: LongWord;
 begin
-    tmp := queue.first;
+    hexMachineCode := $0;
+    if (command.opcode = 6) then
+    begin
+        hexMachineCode := hexMachineCode + command.operand;
+        hexMachineCode := hexMachineCode shl 3;
+        hexMachineCode := hexMachineCode + command.opcode
+    end else
+    if (command.opcode = 3) then
+    begin
+        hexMachineCode := hexMachineCode + command.opcode
+    end else
+    if (command.opcode = 1) then
+    begin
+        hexMachineCode := hexMachineCode + command.operand;
+        hexMachineCode := hexMachineCode shl 3;
+        hexMachineCode := hexMachineCode + command.opcode
+    end else
+    if (command.opcode = 4) then
+    begin
+        hexMachineCode := hexMachineCode + command.operand;
+        hexMachineCode := hexMachineCode shl 3;
+        hexMachineCode := hexMachineCode + command.opcode
+    end;
+    ConvertAsmToMachine := hexMachineCode
+end;
+
+
+procedure PrintMachineCodeIns(var queue: TInstructionsQueue);
+var
+    
+    tmp: TQueueElemPtr;
+    machineCode: LongWord;
+    byteVal: Byte;
+    i: integer;
+begin 
+    tmp := queue.first; 
     while tmp <> nil do
     begin
-        command := tmp^.command;
-        writeln('(A=',command.opcode,',B=',command.operand,') size=',
-                command.size,' Bytes');
+        machineCode := ConvertAsmToMachine(tmp^.command);
+        for i := 1 to tmp^.command.size do
+        begin
+            byteVal := machineCode and $FF;
+            write('0x', IntToHex(byteVal, 2), ' ');
+            machineCode := machineCode shr 8
+        end;
+        tmp := tmp^.nextComm;
+        writeln
+    end;
+end;
+
+procedure RecordBinaryFile(var f: file; var queue: TInstructionsQueue);
+var
+    tmp: TQueueElemPtr;
+    machineCode: LongWord;
+    byteVal: Byte;
+    i: integer;
+begin 
+    tmp := queue.first; 
+    while tmp <> nil do
+    begin
+        machineCode := ConvertAsmToMachine(tmp^.command);
+        for i := 1 to tmp^.command.size do
+        begin
+            byteVal := machineCode and $FF;
+            BlockWrite(f, byteVal, 1);
+            machineCode := machineCode shr 8
+        end;
         tmp := tmp^.nextComm
-    end
+    end;
+    Close(f) 
 end;
 
 var
     AsmFile: Textfile;    
-    OutputFile: BinaryFile;
+    OutputFile: file;
     insQueue: TInstructionsQueue;
     programStack: TProgramStack;
 begin
@@ -257,7 +306,6 @@ begin
     AssignIOFiles(AsmFile, OutputFile);
     InsQueueInit(insQueue);
     LoadAsmCommand(insQueue, AsmFile);
-    close(AsmFile);
-    close(OutputFile);
-    PrintInsideStructureOfCode(insQueue)
+    PrintMachineCodeIns(insQueue);
+    RecordBinaryFile(OutputFile, insQueue)
 end.
